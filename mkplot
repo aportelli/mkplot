@@ -232,6 +232,55 @@ EOF
   mkplot_clean
 }
 
+# Axodraw2 ...................................................................
+mkplot_cmd_axo()  {
+  if (($# != 2)); then
+    echo "usage: ${FUNCNAME[0]//_cmd_/ } <source> <output>" 1>&2
+    echo 1>&2
+    cat <<EOF  1>&2
+Generate diagram from LaTeX axodraw2 source file. The content of the source file is
+inputted within '\begin{document}\end{document}', and the document is compiled with
+pdflatex, axohelp, then pdflatex again. If the file mkplot_preamble.tex is present,
+it is included in the preamble of the generated LaTeX code.
+EOF
+    exit 1
+  fi
+
+  local src="$1"
+  local out="$2"
+
+  if [ -z ${MKPLOT_AXOHELP+x} ]; then
+    MKPLOT_AXOHELP='axohelp'
+  fi
+  if ! command -v "${MKPLOT_AXOHELP%% *}" >/dev/null; then
+    mkplot_err "'${MKPLOT_AXOHELP%% *}' not found, it is needed for axodraw2 diagrams (axodraw2 package)"
+    exit 1
+  fi
+
+  mkplot_msg "generating '${out}' from '${src}' (axo)"
+  mkplot_tmp tex doc_tmp
+  pdf_tmp=${doc_tmp/%tex/pdf}
+  mkplot_msg 'generate LaTeX document'
+  if [ -f mkplot_preamble.tex ]; then
+    echo "found custom preamble 'mkplot_preamble.tex'"
+  fi
+  cat <<EOF  >"${doc_tmp}"
+\documentclass[${MKPLOT_LATEX_SIZE}]{standalone}
+\usepackage{graphicx,xcolor,axodraw2}
+\InputIfFileExists{mkplot_preamble.tex}{}{}
+\begin{document}
+\input{${src}}
+\end{document}
+EOF
+  mkplot_pdflatex "${doc_tmp}"
+  mkplot_msg 'run axohelp'
+  ${MKPLOT_AXOHELP} "${doc_tmp%.tex}"
+  mkplot_pdflatex "${doc_tmp}"
+  mv "${pdf_tmp}" "${out}"
+  mkplot_msg "generated '${out}'"
+  mkplot_clean
+}
+
 # MAIN #######################################################################
 if (($# < 1)); then
     echo "usage: $(basename "$0") <command> <options>" 1>&2
@@ -247,6 +296,7 @@ if declare -f "${func_name}" >/dev/null; then
   "${func_name}" "$@"
 else
   mkplot_err "command '${type}' unknown"
-  printf '\npossible commands:\n'
-  mkplot_commands | tr ' ' '\n'
+  printf '\npossible commands:\n' 1>&2
+  mkplot_commands | tr ' ' '\n' 1>&2
+  exit 1
 fi
