@@ -71,6 +71,14 @@ mkplot_clean() {
   for tmp in "${tmp_list[@]}"; do
     rm -f "${tmp}"*
   done
+  tmp_list=()
+}
+
+mkplot_exit() {
+  local status=$?
+  if ((status != 0)) && ((${#tmp_list[@]} > 0)); then
+    mkplot_err "temporary files kept for debugging, remove them with '$(basename "$0") clean'"
+  fi
 }
 
 mkplot_pdflatex() {
@@ -154,6 +162,102 @@ EOF
 EOF
   mkplot_pdflatex "${doc_tmp}"
   mv "${pdf_tmp}" "${out}"
+  mkplot_clean
+}
+
+# matplotlib .................................................................
+mkplot_cmd_matplotlib()  {
+  if (($# != 2)); then
+    echo "usage: ${FUNCNAME[0]//_cmd_/ } <source> <output>" 1>&2
+    echo 1>&2
+    cat <<EOF  1>&2
+Generate plot from Python matplotlib script using the pgf backend. The script must
+not call 'savefig' or set the backend, the current pyplot figure (created with
+plt.figure or plt.subplots) is saved at the end of the script. If the file
+mkplot_preamble.tex is present, it is included in the preamble of the generated
+LaTeX code and used by matplotlib to typeset text ('pgf.preamble' set by the
+script is ignored).
+EOF
+    exit 1
+  fi
+
+  local src="$1"
+  local out="$2"
+  local fig_tmp
+  local doc_tmp
+  local py_tmp
+  local font_size=''
+
+  if [ -z ${MKPLOT_PYTHON+x} ]; then
+    MKPLOT_PYTHON='python3'
+  fi
+  if [[ ${MKPLOT_LATEX_SIZE} =~ ^([0-9.]+)pt ]]; then
+    font_size="'font.size': ${BASH_REMATCH[1]},"
+  fi
+
+  mkplot_msg "generating '${out}' from '${src}' (matplotlib)"
+  mkplot_tmp pgf fig_tmp
+  mkplot_tmp tex doc_tmp
+  pdf_tmp=${doc_tmp/%tex/pdf}
+  mkplot_msg 'run matplotlib script'
+  mkplot_tmp py py_tmp
+  cat <<EOF  >"${py_tmp}"
+import os
+import runpy
+import sys
+import matplotlib
+from matplotlib.figure import Figure
+matplotlib.use('pgf')
+pgf_rc = {
+  'pgf.rcfonts': False,
+  'pgf.texsystem': 'pdflatex',
+  'pgf.preamble': r'\usepackage{graphicx,xcolor}\InputIfFileExists{mkplot_preamble.tex}{}{}'
+}
+matplotlib.rcParams.update({
+  'font.family': 'serif',
+  ${font_size}
+  **pgf_rc
+})
+src, fig = sys.argv[1:3]
+sys.argv = [src]
+sys.path.insert(0, os.path.dirname(os.path.abspath(src)))
+savefig = Figure.savefig
+def no_savefig(*args, **kwargs):
+  raise RuntimeError("the script must not call 'savefig'")
+Figure.savefig = no_savefig
+try:
+  runpy.run_path(src, run_name='__main__')
+except SystemExit as e:
+  if e.code not in (None, 0):
+    raise
+Figure.savefig = savefig
+import matplotlib.pyplot as plt
+if not plt.get_fignums():
+  sys.exit("error: no open figure at the end of '" + src + "'")
+if len(plt.get_fignums()) > 1:
+  print('warning: several figures open, saving the current one (figure '
+        + str(plt.gcf().number) + ')', file=sys.stderr)
+# the script may have reset the style
+matplotlib.rcParams.update(pgf_rc)
+plt.gcf().savefig(fig)
+EOF
+  # matplotlib runs LaTeX in a temporary directory, TEXINPUTS lets it find the preamble
+  TEXINPUTS="${PWD}:${TEXINPUTS:-}" ${MKPLOT_PYTHON} "${py_tmp}" "${src}" "${fig_tmp}"
+  mkplot_msg 'generate LaTeX document'
+  if [ -f mkplot_preamble.tex ]; then
+    echo "found custom preamble 'mkplot_preamble.tex'"
+  fi
+  cat <<EOF >"${doc_tmp}"
+\documentclass[${MKPLOT_LATEX_SIZE}]{standalone}
+\usepackage{graphicx,xcolor,pgf}
+\InputIfFileExists{mkplot_preamble.tex}{}{}
+\begin{document}
+\input{${fig_tmp}}
+\end{document}
+EOF
+  mkplot_pdflatex "${doc_tmp}"
+  mv "${pdf_tmp}" "${out}"
+  mkplot_msg "generated '${out}'"
   mkplot_clean
 }
 
@@ -289,6 +393,7 @@ if (($# < 1)); then
     exit 1
 fi
 type=$1
+trap mkplot_exit EXIT
 
 func_name="mkplot_cmd_${type}"
 if declare -f "${func_name}" >/dev/null; then
