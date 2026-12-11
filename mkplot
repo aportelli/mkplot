@@ -250,6 +250,8 @@ EOF
   cat <<EOF >"${doc_tmp}"
 \documentclass[${MKPLOT_LATEX_SIZE}]{standalone}
 \usepackage{graphicx,xcolor,pgf}
+\def\mathdefault#1{#1}
+\everymath=\expandafter{\the\everymath\displaystyle}
 \InputIfFileExists{mkplot_preamble.tex}{}{}
 \begin{document}
 \input{${fig_tmp}}
